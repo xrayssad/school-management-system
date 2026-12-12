@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services.teacher_scope import can_grade_exam
 
 router = APIRouter(prefix="/teacher/grades", tags=["teacher-grades"])
 require_teacher = require_role(UserRole.teacher, UserRole.admin)
@@ -70,14 +71,11 @@ def _teacher_subject_ids(db: Session, teacher_profile_id: str) -> set[str]:
 
 
 def _assert_exam_owned(db: Session, exam: dict, teacher_profile_id: str, user: User) -> None:
+    """Mtihani ni wake, au darasa+somo liko kwenye mgawo wake (ratiba / teacher_assignments)."""
     if user.role == UserRole.admin:
         return
-    if exam.get("teacher_id") != teacher_profile_id:
-        raise HTTPException(403, "Si mtihani wako")
-    # Lazima somo liwe kwenye masomo anayofundisha (ikiwa teacher_subjects ipo)
-    subs = _teacher_subject_ids(db, teacher_profile_id)
-    if subs and exam.get("subject_id") and exam["subject_id"] not in subs:
-        raise HTTPException(403, "Hufundishi somo hili")
+    if not can_grade_exam(db, user, exam):
+        raise HTTPException(403, "Hufundishi somo hili kwa darasa hili")
 
 
 @router.get("/my-scope")
@@ -275,11 +273,13 @@ def save_marks(
     scale = _scale_for(db, class_name)
     saved = 0
     skipped = 0
+    errors: list[str] = []
     for m in body.marks:
         if not getattr(m, "student_profile_id", None):
             code = getattr(m, "student_code", None)
             if not code:
                 skipped += 1
+                errors.append("namba ya usajili haipo")
                 continue
             row = db.execute(
                 text("SELECT id FROM student_profiles WHERE student_code = :c"),
@@ -287,12 +287,16 @@ def save_marks(
             ).first()
             if not row:
                 skipped += 1
+                errors.append(f"{code}: namba haijapatikana")
                 continue
             m.student_profile_id = row[0]
         # SECURITY: usikubali profile nje ya darasa la mtihani
         if not _profile_in_exam_class(db, m.student_profile_id, class_name):
             skipped += 1
+            errors.append(f"mwanafunzi si wa {class_name}")
             continue
+        if m.marks_obtained < 0 or (total and m.marks_obtained > total):
+            raise HTTPException(400, f"Alama ziwe kati ya 0 na {total:g}")
         pct = (float(m.marks_obtained) / total) * 100.0 if total else float(m.marks_obtained)
         letter = _letter(pct, scale)
         existing = db.execute(
@@ -301,13 +305,14 @@ def save_marks(
         ).mappings().first()
         if existing and existing.get("status") == "published":
             skipped += 1
+            errors.append("alama zimeshachapishwa na Kamati — haziwezi kubadilishwa")
             continue
         if existing:
             db.execute(
                 text(
                     """
                     UPDATE grades SET marks_obtained=:m, grade_letter=:g, remarks=:r,
-                      status='draft', graded_at=:ga WHERE id=:id
+                      status='submitted', graded_at=:ga WHERE id=:id
                     """
                 ),
                 {
@@ -323,7 +328,7 @@ def save_marks(
                 text(
                     """
                     INSERT INTO grades (id, exam_id, student_id, marks_obtained, grade_letter, remarks, graded_at, status)
-                    VALUES (:id,:e,:s,:m,:g,:r,:ga,'draft')
+                    VALUES (:id,:e,:s,:m,:g,:r,:ga,'submitted')
                     """
                 ),
                 {
@@ -338,7 +343,7 @@ def save_marks(
             )
         saved += 1
     db.commit()
-    return {"saved": saved, "skipped": skipped}
+    return {"saved": saved, "skipped": skipped, "errors": errors}
 
 
 @router.post("/exam/{exam_id}/submit")

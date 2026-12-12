@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services.teacher_scope import by_class, class_subject_pairs, teacher_ids
 
 router = APIRouter(tags=["my-subjects"])
 
@@ -21,39 +22,10 @@ def teacher_my_subjects(
     db: Session = Depends(get_db),
     user: User = Depends(require_role(UserRole.teacher, UserRole.admin)),
 ):
-    tid = None
-    if getattr(user, "teacher_profile", None):
-        tid = user.teacher_profile.id
-    else:
-        r = db.execute(
-            text("SELECT id FROM teacher_profiles WHERE user_id = :u"), {"u": user.id}
-        ).first()
-        tid = r[0] if r else None
-
-    rows = db.execute(
-        text("""
-            SELECT DISTINCT c.class_name, s.id AS subject_id, s.name AS subject_name
-            FROM committee_timetable_entries c
-            LEFT JOIN subjects s ON s.id = c.subject_id
-            WHERE (c.teacher_id = :uid OR c.teacher_id = :tid)
-              AND c.class_name IS NOT NULL
-            ORDER BY c.class_name, s.name
-        """),
-        {"uid": user.id, "tid": tid or ""},
-    ).mappings().all()
-
-    by_class: dict[str, list] = {}
-    for r in rows:
-        cn = r["class_name"]
-        by_class.setdefault(cn, [])
-        if r["subject_name"]:
-            by_class[cn].append(
-                {"subject_id": r["subject_id"], "subject_name": r["subject_name"]}
-            )
-    return {
-        "by_class": [{"class_name": k, "subjects": v} for k, v in sorted(by_class.items())],
-        "flat": [dict(r) for r in rows],
-    }
+    """Masomo kwa darasa — ratiba ya Kamati + mgawo (teacher_assignments)."""
+    uid, tid = teacher_ids(db, user)
+    pairs = class_subject_pairs(db, uid, tid)
+    return {"by_class": by_class(pairs), "flat": pairs}
 
 
 @router.get("/student/my-subjects")

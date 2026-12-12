@@ -1,6 +1,7 @@
 import { apiUrl } from "./media";
 
 const API_URL = apiUrl();
+const REQUEST_TIMEOUT_MS = 90_000;
 
 export class ApiError extends Error {
   status: number;
@@ -29,7 +30,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  // Seva (Render) ikilala inaweza kuchukua ~1 dakika kuamka; tusingoje milele.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...options, headers, signal: controller.signal });
+  } catch (e) {
+    const aborted = e instanceof DOMException && e.name === "AbortError";
+    throw new ApiError(
+      aborted
+        ? "Seva haijajibu kwa muda mrefu. Jaribu tena baada ya dakika moja."
+        : "Imeshindikana kuwasiliana na seva. Angalia mtandao wako.",
+      0
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     let detail = res.statusText;

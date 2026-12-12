@@ -91,16 +91,13 @@ def login(
         raise HTTPException(status_code=422, detail="Weka namba ya usajili au barua pepe")
 
     user = None
-    profile = (
-        db.query(StudentProfile)
-        .filter(StudentProfile.student_code == identifier.upper())
-        .first()
-    )
-    if not profile:
-        # jaribu bila upper (namba zilizoandikwa tofauti)
+    profile = None
+    # Barua pepe (Kamati/walimu) — ruka utafutaji wa namba ya usajili (safari 2 za DB)
+    if "@" not in identifier:
+        codes = list({identifier.upper(), identifier})
         profile = (
             db.query(StudentProfile)
-            .filter(StudentProfile.student_code == identifier)
+            .filter(StudentProfile.student_code.in_(codes))
             .first()
         )
     if profile:

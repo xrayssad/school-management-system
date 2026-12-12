@@ -8,6 +8,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { colors } from "@/lib/colors";
 import { allClasses } from "@/lib/classes";
+import { useAuth } from "@/lib/auth-context";
 
 const API = apiUrl();
 
@@ -20,6 +21,7 @@ type Item = {
   term?: string | null;
   file_url: string;
   file_name?: string;
+  uploaded_by_id?: string | null;
 };
 
 function fileHref(url: string) {
@@ -44,6 +46,22 @@ export default function TeacherLibraryPage() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [fileKey, setFileKey] = useState(0);
+  const { user } = useAuth();
+
+  async function remove(it: Item) {
+    if (!confirm(`Futa "${it.title}"?`)) return;
+    setErr("");
+    setMsg("");
+    try {
+      await api.del(`/library/${it.id}`);
+      setMsg("Imefutwa");
+      await load();
+    } catch (e: any) {
+      setErr(e.message || "Imeshindikana kufuta");
+    }
+  }
 
   async function load() {
     const q = filter ? `?item_type=${filter}` : "";
@@ -76,21 +94,29 @@ export default function TeacherLibraryPage() {
     if (term) fd.append("term", term);
     fd.append("file", file);
     const token = localStorage.getItem("madrasa_token");
-    const res = await fetch(`${API}/library/upload`, {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: fd,
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const d = body.detail;
-      setErr(typeof d === "string" ? d : JSON.stringify(d || body) || "Imeshindikana");
-      return;
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/library/upload`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = body.detail;
+        setErr(typeof d === "string" ? d : JSON.stringify(d || body) || "Imeshindikana");
+        return;
+      }
+      setMsg("Imepakiwa — wanafunzi wanaweza kupakua");
+      setTitle("");
+      setFile(null);
+      setFileKey((k) => k + 1);
+      await load();
+    } catch {
+      setErr("Imeshindikana kuwasiliana na seva");
+    } finally {
+      setBusy(false);
     }
-    setMsg("Imepakiwa — wanafunzi wanaweza kupakua");
-    setTitle("");
-    setFile(null);
-    await load();
   }
 
   if (loading) return <MadrasaLoader />;
@@ -162,6 +188,7 @@ export default function TeacherLibraryPage() {
           />
         </div>
         <input
+          key={fileKey}
           type="file"
           accept=".pdf,.doc,.docx,.epub"
           onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -169,10 +196,11 @@ export default function TeacherLibraryPage() {
         />
         <button
           type="submit"
-          className="rounded-lg px-4 py-2 text-sm font-semibold text-white"
+          disabled={busy}
+          className="rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           style={{ backgroundColor: colors.primary }}
         >
-          Pakia
+          {busy ? "Inapakia…" : "Pakia"}
         </button>
         {msg && (
           <p className="text-sm" style={{ color: colors.primary }}>
@@ -219,6 +247,7 @@ export default function TeacherLibraryPage() {
                 {it.subject_name ? ` · ${it.subject_name}` : ""}
               </p>
             </div>
+            <div className="flex items-center gap-4">
             <a
               href={fileHref(it.file_url)}
               target="_blank"
@@ -228,6 +257,16 @@ export default function TeacherLibraryPage() {
             >
               Pakua
             </a>
+            {user && it.uploaded_by_id === user.id && (
+              <button
+                type="button"
+                onClick={() => remove(it)}
+                className="text-sm font-semibold text-red-700 underline"
+              >
+                Futa
+              </button>
+            )}
+            </div>
           </div>
         ))}
         {!items.length && (

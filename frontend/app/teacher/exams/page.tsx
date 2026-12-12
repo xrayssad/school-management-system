@@ -118,6 +118,12 @@ export default function TeacherExamsPage() {
       setError("Chagua somo, namba na alama");
       return;
     }
+    const total = subjects.find((s) => s.subject_id === activeSubjectId)?.total_marks || 100;
+    const m = parseFloat(String(marks));
+    if (Number.isNaN(m) || m < 0 || m > total) {
+      setError(`Alama ziwe kati ya 0 na ${total}`);
+      return;
+    }
     setBusy(true);
     try {
       const examId = await ensureExamId(activeSubjectId);
@@ -160,7 +166,14 @@ export default function TeacherExamsPage() {
         const d = body.detail;
         throw new Error(typeof d === "string" ? d : JSON.stringify(d || body));
       }
-      setMsg(body.saved != null ? `Imehifadhiwa: ${body.saved} (ruka: ${body.skipped ?? 0})` : (body.full_name ? `${body.full_name}: ${body.marks_obtained}` : 'Imehifadhiwa'));
+      if (body.saved === 0) {
+        throw new Error(
+          Array.isArray(body.errors) && body.errors.length
+            ? `Haikuhifadhiwa: ${body.errors.join("; ")}`
+            : "Haikuhifadhiwa — angalia namba ya usajili"
+        );
+      }
+      setMsg(`Alama zimehifadhiwa na kutumwa kwa Kamati (${body.saved})`);
       setStudentCode("");
       setMarks("");
       await loadBoard(className);
@@ -194,7 +207,11 @@ export default function TeacherExamsPage() {
         const d = body.detail;
         throw new Error(typeof d === "string" ? d : JSON.stringify(d || body));
       }
-      setMsg("CSV imehifadhiwa · submitted");
+      const saved = (body.created ?? 0) + (body.updated ?? 0);
+      setMsg(`CSV: alama ${saved} zimetumwa kwa Kamati`);
+      if (Array.isArray(body.errors) && body.errors.length) {
+        setError(`Mistari ${body.errors.length} imerukwa: ${body.errors.slice(0, 5).join("; ")}`);
+      }
       setCsvFile(null);
       await loadBoard(className);
     } catch (err: any) {

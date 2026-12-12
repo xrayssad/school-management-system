@@ -135,15 +135,17 @@ async def upload(
 def delete_item(
     item_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(require_delete),
+    user: User = Depends(require_upload),
 ):
-    """Kamati/admin tu — kufuta huondoa kwa wote."""
+    """Kamati/admin wanafuta chochote; mwalimu anafuta alichopakia yeye tu."""
     row = db.execute(
-        text("SELECT id, file_url FROM library_items WHERE id = :id"),
+        text("SELECT id, file_url, uploaded_by_id FROM library_items WHERE id = :id"),
         {"id": item_id},
     ).mappings().first()
     if not row:
         raise HTTPException(404, detail="Kitabu hakipatikani")
+    if user.role == UserRole.teacher and row["uploaded_by_id"] != user.id:
+        raise HTTPException(403, detail="Unaweza kufuta ulichopakia wewe tu")
     db.execute(text("DELETE FROM library_items WHERE id = :id"), {"id": item_id})
     db.commit()
     # Faili kwenye Supabase inaweza kubaki; orodha haitalionyesha tena

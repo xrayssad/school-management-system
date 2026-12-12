@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services.teacher_scope import can_grade_exam
 
 router = APIRouter(prefix="/teacher", tags=["teacher-grades-csv"])
 require_teacher = require_role(UserRole.teacher, UserRole.admin)
@@ -73,14 +74,14 @@ async def grades_csv(
     tid = _tid(db, user)
     exam = db.execute(
         text(
-            "SELECT id, teacher_id, class_name, total_marks, title FROM exams WHERE id = :id"
+            "SELECT id, teacher_id, class_name, subject_id, total_marks, title FROM exams WHERE id = :id"
         ),
         {"id": exam_id},
     ).mappings().first()
     if not exam:
         raise HTTPException(404, detail="Mtihani haupo")
-    if exam["teacher_id"] != tid and user.role != UserRole.admin:
-        raise HTTPException(403, detail="Si mtihani wako")
+    if user.role != UserRole.admin and not can_grade_exam(db, user, dict(exam)):
+        raise HTTPException(403, detail="Hufundishi somo hili kwa darasa hili")
 
     total = float(exam["total_marks"] or 100)
     raw = await file.read()
@@ -117,6 +118,9 @@ async def grades_csv(
         if not code:
             errors.append(f"mstari {i}: student_code inahitajika")
             continue
+        if marks < 0 or marks > total:
+            errors.append(f"mstari {i}: alama ziwe kati ya 0 na {total:g}")
+            continue
 
         sp = db.execute(
             text(
@@ -137,10 +141,14 @@ async def grades_csv(
             continue
 
         letter = _letter(marks, total)
-        existing = db.execute(
-            text("SELECT id FROM grades WHERE exam_id = :e AND student_id = :s"),
+        found = db.execute(
+            text("SELECT id, status FROM grades WHERE exam_id = :e AND student_id = :s"),
             {"e": exam_id, "s": sp["id"]},
-        ).scalar()
+        ).mappings().first()
+        if found and found["status"] == "published":
+            errors.append(f"{code}: alama tayari zimechapishwa — hazibadilishwi")
+            continue
+        existing = found["id"] if found else None
         if existing:
             db.execute(
                 text(
@@ -192,13 +200,13 @@ async def grades_csv(
 def exam_roster(exam_id: str, db: Session = Depends(get_db), user: User = Depends(require_teacher)):
     tid = _tid(db, user)
     exam = db.execute(
-        text("SELECT id, teacher_id, class_name, total_marks, title FROM exams WHERE id=:id"),
+        text("SELECT id, teacher_id, class_name, subject_id, total_marks, title FROM exams WHERE id=:id"),
         {"id": exam_id},
     ).mappings().first()
     if not exam:
         raise HTTPException(404, detail="Mtihani haupo")
-    if exam["teacher_id"] != tid and user.role != UserRole.admin:
-        raise HTTPException(403, detail="Si mtihani wako")
+    if user.role != UserRole.admin and not can_grade_exam(db, user, dict(exam)):
+        raise HTTPException(403, detail="Hufundishi somo hili kwa darasa hili")
     cn = exam["class_name"]
     students = db.execute(
         text("""
@@ -236,11 +244,13 @@ def submit_marks(payload: dict, db: Session = Depends(get_db), user: User = Depe
         raise HTTPException(400, detail="exam_id inahitajika")
     tid = _tid(db, user)
     exam = db.execute(
-        text("SELECT id, teacher_id, class_name, total_marks FROM exams WHERE id=:id"),
+        text("SELECT id, teacher_id, class_name, subject_id, total_marks FROM exams WHERE id=:id"),
         {"id": exam_id},
     ).mappings().first()
-    if not exam or (exam["teacher_id"] != tid and user.role != UserRole.admin):
-        raise HTTPException(403, detail="Si mtihani wako")
+    if not exam:
+        raise HTTPException(404, detail="Mtihani haupo")
+    if user.role != UserRole.admin and not can_grade_exam(db, user, dict(exam)):
+        raise HTTPException(403, detail="Hufundishi somo hili kwa darasa hili")
     total = float(exam["total_marks"] or 100)
     n = 0
     for row in grades:
@@ -249,16 +259,22 @@ def submit_marks(payload: dict, db: Session = Depends(get_db), user: User = Depe
             m = float(row.get("marks"))
         except (TypeError, ValueError):
             continue
+        if m < 0 or m > total:
+            continue
         sp = db.execute(
-            text("SELECT id FROM student_profiles WHERE student_code=:c"), {"c": code}
+            text("SELECT id FROM student_profiles WHERE student_code=:c AND class_name=:cn"),
+            {"c": code, "cn": exam["class_name"]},
         ).scalar()
         if not sp:
             continue
         letter = _letter(m, total)
-        existing = db.execute(
-            text("SELECT id FROM grades WHERE exam_id=:e AND student_id=:s"),
+        found = db.execute(
+            text("SELECT id, status FROM grades WHERE exam_id=:e AND student_id=:s"),
             {"e": exam_id, "s": sp},
-        ).scalar()
+        ).mappings().first()
+        if found and found["status"] == "published":
+            continue
+        existing = found["id"] if found else None
         if existing:
             db.execute(
                 text("""

@@ -8,67 +8,18 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services.teacher_scope import class_subject_pairs, teacher_ids
 
 router = APIRouter(prefix="/teacher", tags=["teacher-exams-scope"])
 require_teacher = require_role(UserRole.teacher, UserRole.admin)
 
 
 def _teacher_ids(db: Session, user: User) -> tuple[str, str | None]:
-    tid = None
-    if getattr(user, "teacher_profile", None):
-        tid = user.teacher_profile.id
-    else:
-        r = db.execute(
-            text("SELECT id FROM teacher_profiles WHERE user_id = :u"), {"u": user.id}
-        ).first()
-        tid = r[0] if r else None
-    return user.id, tid
+    return teacher_ids(db, user)
 
 
 def _class_subject_pairs(db: Session, uid: str, tid: str | None):
-    """Madarasa + masomo: ratiba ya Kamati na teacher_assignments."""
-    seen = set()
-    out = []
-    rows = db.execute(
-        text(
-            """
-            SELECT DISTINCT c.class_name, s.id AS subject_id, s.name AS subject_name
-            FROM committee_timetable_entries c
-            JOIN subjects s ON s.id = c.subject_id
-            WHERE (c.teacher_id = :uid OR c.teacher_id = :tid)
-              AND c.class_name IS NOT NULL
-            ORDER BY c.class_name, s.name
-            """
-        ),
-        {"uid": uid, "tid": tid or ""},
-    ).mappings().all()
-    for r in rows:
-        key = (r["class_name"], r["subject_id"])
-        if key not in seen:
-            seen.add(key)
-            out.append(dict(r))
-    try:
-        rows2 = db.execute(
-            text(
-                """
-                SELECT DISTINCT ta.class_name, s.id AS subject_id, s.name AS subject_name
-                FROM teacher_assignments ta
-                JOIN subjects s ON s.id = ta.subject_id
-                WHERE (ta.teacher_id = :uid OR ta.teacher_id = :tid)
-                  AND ta.class_name IS NOT NULL
-                """
-            ),
-            {"uid": uid, "tid": tid or ""},
-        ).mappings().all()
-        for r in rows2:
-            key = (r["class_name"], r["subject_id"])
-            if key not in seen:
-                seen.add(key)
-                out.append(dict(r))
-    except Exception:
-        pass
-    out.sort(key=lambda x: (x["class_name"], x["subject_name"] or ""))
-    return out
+    return class_subject_pairs(db, uid, tid)
 
 
 @router.get("/my-teaching-scope")
@@ -131,7 +82,8 @@ def class_exam_board(
                 FROM exams
                 WHERE class_name = :cn AND subject_id = :sid
                   AND (teacher_id = :tid OR teacher_id = :uid OR teacher_id IS NULL)
-                ORDER BY exam_date DESC NULLS LAST, created_at DESC NULLS LAST
+                ORDER BY (teacher_id = :tid OR teacher_id = :uid) DESC NULLS LAST,
+                         exam_date DESC NULLS LAST, created_at DESC NULLS LAST
                 LIMIT 1
                 """
             ),
@@ -196,6 +148,11 @@ def ensure_exam(
     uid, tid = _teacher_ids(db, user)
     if not tid:
         raise HTTPException(400, detail="Teacher profile haipo")
+    if user.role != UserRole.admin and not any(
+        p["class_name"] == class_name and p["subject_id"] == subject_id
+        for p in _class_subject_pairs(db, uid, tid)
+    ):
+        raise HTTPException(403, detail="Hufundishi somo hili kwa darasa hili")
 
     existing = db.execute(
         text(

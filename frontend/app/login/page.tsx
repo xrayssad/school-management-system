@@ -107,12 +107,15 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [activeDemo, setActiveDemo] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
+    setSlow(false);
+    const slowTimer = setTimeout(() => setSlow(true), 5000);
     try {
       const user = await login(email.trim(), password);
       if (user.role === "committee") router.push("/committee/dashboard");
@@ -121,6 +124,8 @@ export default function LoginPage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Imeshindikana kuingia. Jaribu tena.");
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setSubmitting(false);
     }
   }
@@ -195,6 +200,11 @@ export default function LoginPage() {
                 {submitting ? "Inaingia…" : "Ingia"}
                 {!submitting && <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" />}
               </button>
+              {slow && (
+                <p className="text-center text-xs" style={{ color: colors.stone }}>
+                  Seva inaamka — inaweza kuchukua hadi dakika 1 mara ya kwanza. Tafadhali subiri…
+                </p>
+              )}
             </form>
           
             <p className="mt-3 text-center text-sm">

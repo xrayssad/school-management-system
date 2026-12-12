@@ -190,11 +190,24 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 
+def _init_schema():
+    try:
+        Base.metadata.create_all(bind=engine)
+        _ensure_grade_columns()
+        _ensure_library_table()
+        _ensure_fee_columns()
+        _ensure_student_profile_columns()
+        print("schema ok")
+    except Exception as e:  # DB haipatikani — seva iendelee kuwaka, health itaonyesha
+        print("init_schema failed:", e)
+
+
 @app.on_event("startup")
 def on_startup():
-    # Creates tables if they don't already exist. For production schema changes, use Alembic migrations instead.
-    Base.metadata.create_all(bind=engine)
-    _ensure_grade_columns()
+    # Kwenye thread: seva hufungua port mara moja (cold start ya Render ni fupi zaidi)
+    # na seva haifi ikiwa DB haipatikani kwa muda.
+    import threading
+    threading.Thread(target=_init_schema, daemon=True).start()
 
 
 
@@ -211,8 +224,19 @@ def storage_status():
 
 
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok", "service": settings.PROJECT_NAME}
+def health_check(db: int = 0):
+    """?db=1 hugusa database pia (keep-alive: Render isilale, Supabase isisimamishwe)."""
+    out = {"status": "ok", "service": settings.PROJECT_NAME}
+    if db:
+        from fastapi.responses import JSONResponse
+        from sqlalchemy import text as _t
+        try:
+            with engine.connect() as conn:
+                conn.execute(_t("SELECT 1"))
+            out["db"] = "ok"
+        except Exception as e:
+            return JSONResponse(status_code=503, content={**out, "status": "degraded", "db": f"error: {type(e).__name__}"})
+    return out
 
 
 api_prefix = settings.API_V1_PREFIX

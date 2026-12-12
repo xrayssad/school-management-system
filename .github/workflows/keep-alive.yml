@@ -1,0 +1,25 @@
+# Huweka API ya Render macho (free plan hulala baada ya dakika 15 → login inachukua ~1 dakika)
+# na hugusa database ili Supabase isisimamishe (pause) project kwa kukosa matumizi.
+# Kumbuka: GitHub huendesha "schedule" kwenye branch ya default (main) pekee.
+name: keep-alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping API + database
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 120 \
+              "https://madrasatulhabibielmustwafa-api.onrender.com/api/health?db=1") || true
+            echo "attempt $i -> $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "::warning::API au database haijibu (angalia Render / Supabase)"

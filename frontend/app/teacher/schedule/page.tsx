@@ -75,7 +75,7 @@ export default function TeacherSchedulePage() {
                 <td>{e.subject_name || "—"}</td>
                 <td>{e.class_name}</td>
                 <td className="text-xs">
-                  {e.status === "published" ? "Imechapishwa" : e.status || "—"}
+                  {e.status === "published" ? "Imechapishwa" : e.status === "draft" ? "Rasimu (bado)" : e.status || "—"}
                 </td>
               </tr>
             ))}

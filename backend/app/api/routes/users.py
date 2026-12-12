@@ -45,10 +45,12 @@ def update_me(payload: UserUpdate, current_user: User = Depends(get_current_user
 @router.post("/me/change-password")
 def change_password(payload: PasswordChange, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(payload.current_password, current_user.hashed_password):
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
+        raise HTTPException(status_code=400, detail="Nenosiri la sasa si sahihi")
+    if len(payload.new_password or "") < 6:
+        raise HTTPException(status_code=400, detail="Nenosiri jipya liwe angalau herufi 6")
     current_user.hashed_password = hash_password(payload.new_password)
     db.commit()
-    return {"detail": "Password updated successfully"}
+    return {"detail": "Nenosiri limebadilishwa"}
 
 
 @router.get("", response_model=list[UserOut], dependencies=[Depends(require_admin)])

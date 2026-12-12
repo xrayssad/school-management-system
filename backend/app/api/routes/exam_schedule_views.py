@@ -8,15 +8,23 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.db.session import get_db, engine
 from app.models.user import User, UserRole
+from app.services.teacher_scope import class_subject_pairs, teacher_classes, teacher_ids
 
 router = APIRouter(tags=["exam-schedules-view"])
 
 
+_COLS_CACHE: set[str] | None = None
+
+
 def _cols() -> set[str]:
-    try:
-        return {c["name"] for c in inspect(engine).get_columns("exam_schedules")}
-    except Exception:
-        return set()
+    """Safu za exam_schedules — huhifadhiwa (inspect ni polepole kupitia mtandao)."""
+    global _COLS_CACHE
+    if _COLS_CACHE is None:
+        try:
+            _COLS_CACHE = {c["name"] for c in inspect(engine).get_columns("exam_schedules")}
+        except Exception:
+            return set()
+    return _COLS_CACHE
 
 
 def _select_sql() -> str:
@@ -100,31 +108,8 @@ def teacher_exam_schedule(
     db: Session = Depends(get_db),
     user: User = Depends(require_role(UserRole.teacher, UserRole.admin)),
 ):
-    tid = None
-    if getattr(user, "teacher_profile", None):
-        tid = user.teacher_profile.id
-    else:
-        row = db.execute(
-            text("SELECT id FROM teacher_profiles WHERE user_id = :u"),
-            {"u": user.id},
-        ).first()
-        tid = row[0] if row else None
-
-    classes: set[str] = set()
-    try:
-        for r in db.execute(
-            text(
-                """
-                SELECT DISTINCT class_name FROM committee_timetable_entries
-                WHERE teacher_id = :u OR teacher_id = :t
-                """
-            ),
-            {"u": user.id, "t": tid or ""},
-        ):
-            if r[0]:
-                classes.add(r[0])
-    except Exception:
-        db.rollback()
+    uid, tid = teacher_ids(db, user)
+    classes = set(teacher_classes(class_subject_pairs(db, uid, tid)))
 
     c = _cols()
     params: dict = {"uid": user.id, "tid": tid or ""}
